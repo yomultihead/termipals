@@ -11,7 +11,7 @@ import random
 from dotenv import load_dotenv
 # Removed: from tqdm import tqdm
 
-from termipals.llm_provider import HuggingFaceProvider, OllamaProvider # Updated import
+from termipals.llm_provider import HuggingFaceProvider, OllamaProvider, HuggingFaceInferenceProvider # Updated import
 import os # Added import for environment variables
 
 # Ensure .env is loaded early
@@ -46,20 +46,31 @@ class Termipals:
         hf_model_id = os.getenv('HUGGINGFACE_MODEL_ID', 'distilgpt2')
         hf_revision = os.getenv('HUGGINGFACE_MODEL_REVISION', 'main')
         ollama_host = os.getenv('OLLAMA_HOST', 'http://localhost:11434')
-        ollama_model_name = os.getenv('OLLAMA_MODEL', 'llama2:7b') # Consider orca-mini or tinyllama for wider default use
+        ollama_model_name = os.getenv('OLLAMA_MODEL', 'llama2:7b')
+        hf_token = os.getenv('HF_TOKEN')
+        hf_inference_model_id = os.getenv('HF_INFERENCE_MODEL_ID', 'mistralai/Mistral-7B-Instruct-v0.2')
 
         provider_config = {
             "huggingface_model_id": hf_model_id,
             "huggingface_model_revision": hf_revision,
             "ollama_host": ollama_host,
             "ollama_model_name": ollama_model_name,
+            "hf_token": hf_token,
+            "hf_inference_model_id": hf_inference_model_id,
             "connection_timeout": int(os.getenv('TERMI_CONNECTION_TIMEOUT', 5)),
             "request_timeout": int(os.getenv('TERMI_REQUEST_TIMEOUT', 60)),
             "ollama_options": {"temperature": float(os.getenv('OLLAMA_TEMPERATURE', 0.7))}
-            # Add other shared configs if any, e.g., logging level for providers
         }
 
-        if provider_name == 'ollama':
+        if provider_name == 'huggingface_inference':
+            self.logger.info("Attempting to use Hugging Face Inference provider...")
+            self.llm_provider = HuggingFaceInferenceProvider(config=provider_config)
+            if not self.llm_provider.is_available():
+                self.logger.warning("HF Inference provider specified but not available (is HF_TOKEN set?). Falling back.")
+                self.llm_provider = None
+            else:
+                self.logger.info("Using Hugging Face Inference provider.")
+        elif provider_name == 'ollama':
             self.logger.info("Attempting to use Ollama provider (specified by TERMI_PROVIDER)...")
             self.llm_provider = OllamaProvider(config=provider_config)
             if not self.llm_provider.is_available():
@@ -72,7 +83,6 @@ class Termipals:
             self.llm_provider = HuggingFaceProvider(config=provider_config)
             if not self.llm_provider.is_available(): # Should generally be true unless deps are missing
                 self.logger.error("HuggingFace provider specified but not available (check dependencies: torch, transformers).")
-                # Critical error, perhaps exit or raise exception? For now, will fallback.
                 self.llm_provider = None
         elif provider_name: # Unrecognized provider_name
             self.logger.warning(f"Unrecognized TERMI_PROVIDER value: '{provider_name}'. Proceeding with auto-detection.")
@@ -108,26 +118,9 @@ class Termipals:
     def generate_art(self, animal: str) -> str:
         """Generate ASCII art for an animal"""
         messages = [
-            {"role": "system", "content": "You are an ASCII art generator. You create simple and clear ASCII art using standard characters."},
-            {"role": "user", "content": f"""Create an ASCII art of a {animal}. 
-Rules:
-1. Use only standard ASCII characters
-2. Keep it simple and clear
-3. Maximum size: 80x24 characters
-4. Only output the ASCII art itself, no additional text
-
-Example of good ASCII art:
-    ^__^
-   (oo)\_______
-   (__)\       )\/\
-       ||----w |
-       ||     ||
-
-Now create the ASCII art:"""}
+            {"role": "system", "content": "You are a master ASCII artist. Your only function is to create a single, high-quality, recognizable ASCII art representation of the requested subject. You must not draw anything else. You must not repeat patterns. You must not include any text, titles, or explanations. You will only output the art inside a single markdown code block."},
+            {"role": "user", "content": f"a {animal}"}
         ]
-
-        # generation_args are now handled by the provider
-        # output = self.pipe(messages, **generation_args) # Old call
         
         art = self.llm_provider.generate_art(messages)
         
@@ -174,6 +167,8 @@ Now create the ASCII art:"""}
         new_content = f"{art}\n{content}"
         target_file.write_text(new_content)
         logger.info(f"✨ Added {animal} to {target_file}")
+
+import argparse
 
 def main():
     parser = argparse.ArgumentParser(description="🐮 Termipals - ASCII art animals for your terminal")

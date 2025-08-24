@@ -7,6 +7,7 @@ install_requires = [
     "python-dotenv",
     "requests", # Added requests
     "protobuf", # Added protobuf
+    "huggingface-hub",
 ]
 
 setup(

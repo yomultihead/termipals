@@ -20,6 +20,38 @@ import requests # Added for OllamaProvider
 import json # Added for OllamaProvider
 
 
+def _clean_art(generated_text: str) -> str:
+    """Cleans the generated text to extract ASCII art."""
+    # Remove chatml markers if present
+    cleaned_text = generated_text.replace("<|assistant|>", "").replace("<|user|>", "").replace("<|system|>", "")
+
+    # Find the start of the ASCII art
+    start_marker = "```ascii"
+    start_index = cleaned_text.find(start_marker)
+    if start_index != -1:
+        cleaned_text = cleaned_text[start_index + len(start_marker):]
+        # Remove the marker itself and any preceding newlines
+        cleaned_text = cleaned_text.lstrip('\n')
+
+    # Find the end of the ASCII art
+    end_marker = "```"
+    end_index = cleaned_text.rfind(end_marker)
+    if end_index != -1:
+        cleaned_text = cleaned_text[:end_index]
+
+    # Also remove common model apologies or refusals if they appear before art
+    apology_patterns = [
+        r"I apologize, but I cannot fulfill this request.*?\n",
+        r"I'm sorry, I can't create ASCII art.*?\n",
+        r"I am unable to generate images or ASCII art.*?\n",
+        r"As a large language model, I don't have the ability to create images.*?\n"
+    ]
+    for pattern in apology_patterns:
+        cleaned_text = re.sub(pattern, "", cleaned_text, flags=re.IGNORECASE | re.DOTALL)
+
+    return cleaned_text.strip()
+
+
 class LLMProvider(abc.ABC):
     """Abstract base class for LLM providers."""
 
@@ -135,37 +167,6 @@ class HuggingFaceProvider(LLMProvider):
         self.logger.info("Text generation pipeline initialized.")
 
 
-    def _clean_art(self, generated_text: str) -> str:
-        """Cleans the generated text to extract ASCII art."""
-        # Remove chatml markers if present
-        cleaned_text = generated_text.replace("<|assistant|>", "").replace("<|user|>", "").replace("<|system|>", "")
-
-        # Find the start of the ASCII art
-        start_marker = "```ascii"
-        start_index = cleaned_text.find(start_marker)
-        if start_index != -1:
-            cleaned_text = cleaned_text[start_index + len(start_marker):]
-            # Remove the marker itself and any preceding newlines
-            cleaned_text = cleaned_text.lstrip('\n')
-
-        # Find the end of the ASCII art
-        end_marker = "```"
-        end_index = cleaned_text.rfind(end_marker)
-        if end_index != -1:
-            cleaned_text = cleaned_text[:end_index]
-
-        # Also remove common model apologies or refusals if they appear before art
-        apology_patterns = [
-            r"I apologize, but I cannot fulfill this request.*?\n",
-            r"I'm sorry, I can't create ASCII art.*?\n",
-            r"I am unable to generate images or ASCII art.*?\n",
-            r"As a large language model, I don't have the ability to create images.*?\n"
-        ]
-        for pattern in apology_patterns:
-            cleaned_text = re.sub(pattern, "", cleaned_text, flags=re.IGNORECASE | re.DOTALL)
-
-        return cleaned_text.strip()
-
     def generate_art(self, prompt_messages: list) -> str:
         """
         Generates art using the Hugging Face model.
@@ -259,7 +260,7 @@ class HuggingFaceProvider(LLMProvider):
                     generated_text = generated_text[len(input_text):]
 
             self.logger.info(f"Raw generated text: {generated_text[:300]}...") # Log snippet
-            art = self._clean_art(generated_text)
+            art = _clean_art(generated_text)
             return art
         except Exception as e:
             self.logger.error(f"Error during text generation: {e}")
@@ -415,3 +416,82 @@ class OllamaProvider(LLMProvider):
         except requests.exceptions.RequestException as e:
             self.logger.warning(f"Ollama provider not available at {self.host}. Connection error: {e}")
             return False
+
+
+from huggingface_hub import InferenceClient
+from huggingface_hub.errors import HfHubHTTPError
+
+class HuggingFaceInferenceProvider(LLMProvider):
+    """LLM provider for the Hugging Face Inference API."""
+
+    def __init__(self, config: dict):
+        """
+        Initializes the HuggingFaceInferenceProvider.
+        """
+        super().__init__(config)
+        self.api_token = self.config.get("hf_token")
+        # This model is known to work with the conversational task.
+        self.model_id = self.config.get("hf_inference_model_id", "mistralai/Mistral-7B-Instruct-v0.2")
+        self.logger = logging.getLogger(__name__)
+        self.client = None
+        if self.api_token:
+            self.client = InferenceClient(token=self.api_token)
+
+    def is_available(self) -> bool:
+        """
+        Checks if the provider is available (i.e., if an API token is provided).
+        """
+        if not self.client:
+            self.logger.warning("HuggingFaceInferenceProvider: Missing HF_TOKEN. Provider is not available.")
+            return False
+        return True
+
+    def generate_art(self, prompt_messages: list) -> str:
+        """
+        Generates art using the Hugging Face Inference API via the chat_completion method.
+        """
+        if not self.is_available():
+            return "Error: Hugging Face Inference API token not configured."
+
+        if not prompt_messages:
+            return "Error: Prompt messages list is empty."
+
+        # Parameters for the chat_completion endpoint
+        params = {
+            "max_tokens": 1024,
+            "temperature": 0.7,
+            "top_p": 0.95,
+        }
+
+        self.logger.info(f"Sending chat completion request to Hugging Face Inference API for model {self.model_id}")
+        self.logger.debug(f"Payload: {prompt_messages}")
+
+        try:
+            # Use the chat_completion method, which is suited for conversational models
+            response = self.client.chat_completion(
+                messages=prompt_messages,
+                model=self.model_id,
+                **params,
+            )
+
+            if response.choices:
+                generated_text = response.choices[0].message.content
+                if generated_text:
+                    art = _clean_art(generated_text)
+                    return art
+
+            return "Error: Received an empty or invalid response from the API."
+
+        except HfHubHTTPError as e:
+            self.logger.error(f"Hugging Face Inference API HTTP error: {e}")
+            if e.response.status_code == 401:
+                 return "Error: Hugging Face API request failed. Check if your HF_TOKEN is valid."
+            if e.response.status_code == 422:
+                 return f"Error: The model '{self.model_id}' may not be suitable for this task or the prompt is invalid."
+            request_id = e.request_id or "N/A"
+            return f"Error: API request failed with status {e.response.status_code} (Request ID: {request_id})."
+        except Exception as e:
+            self.logger.error(f"An unexpected error occurred while communicating with HF Inference API: {e}")
+            import traceback
+            self.logger.error(traceback.format_exc())
+            return f"Error: An unexpected error occurred. {e}"

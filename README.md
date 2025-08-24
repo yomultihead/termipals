@@ -5,7 +5,8 @@ Add some joy to your terminal with friendly ASCII art animals! Termipals uses a 
 ## 🚀 Features
 
 - Generate unique ASCII art animals.
-- Flexible LLM backend: Uses a small local Hugging Face model by default, with automatic detection for Ollama, and manual configuration options.
+- Flexible LLM backend: Supports local models via Hugging Face Transformers, remote models via the Hugging Face Inference API, and local models via Ollama.
+- **Zero-download option**: Use the Hugging Face Inference API to generate art without downloading any models.
 - Save and reuse generated art.
 - Display random animals.
 - Inject animals into files.
@@ -49,50 +50,72 @@ The first time you run a generation command with the default local Hugging Face 
 
 ## ⚙️ LLM Configuration
 
-Termipals intelligently selects an LLM provider. By default, it uses a built-in small Hugging Face model (`distilgpt2`). If you have Ollama running, it may be auto-detected and preferred. You can also explicitly configure the provider using environment variables.
+Termipals offers a flexible architecture that lets you choose how you want to generate art. You can use a powerful remote API without any model downloads, or run models locally for offline use.
 
-The selection priority is as follows:
-1.  **Explicit Provider**: Defined by the `TERMI_PROVIDER` environment variable.
-2.  **Auto-detection**: If `TERMI_PROVIDER` is not set, Termipals checks for a running Ollama instance.
-3.  **Default**: If no explicit provider is set and Ollama is not detected, Termipals defaults to using a local Hugging Face model.
+The provider is selected based on the `TERMI_PROVIDER` environment variable.
+- `huggingface_inference`: **(Recommended for ease of use)** Uses the Hugging Face Inference API. Requires an API token but no local model download.
+- `ollama`: Uses a model served by a local Ollama instance. Requires Ollama to be running.
+- `local` (or `huggingface`): Downloads and runs a model locally using Hugging Face Transformers. Requires `torch` and `transformers`.
+
+If `TERMI_PROVIDER` is not set, Termipals will first check for a running Ollama instance. If one isn't found, it will fall back to the `local` provider.
 
 ### Environment Variables
 
 You can control Termipals' LLM behavior using the following environment variables. You can set them in your shell or place them in a `.env` file in the project root.
 
-| Variable                     | Description                                                                                                | Default Value               |
-| ---------------------------- | ---------------------------------------------------------------------------------------------------------- | --------------------------- |
-| `TERMI_PROVIDER`             | Specifies the LLM provider. Values: `local` (or `huggingface`) for local Hugging Face, `ollama` for Ollama.  | (empty, for auto-detect)  |
-| `HUGGINGFACE_MODEL_ID`       | The Hugging Face model ID to use when `TERMI_PROVIDER` is `local`.                                         | `distilgpt2`                |
-| `HUGGINGFACE_MODEL_REVISION` | The model revision (branch, tag, commit hash) for the Hugging Face model.                                  | `main`                      |
-| `OLLAMA_HOST`                | The host address for your Ollama server (e.g., `http://localhost:11434`).                                   | `http://localhost:11434`    |
-| `OLLAMA_MODEL`               | The model name to use with Ollama (must be pulled in Ollama first). Examples: `llama2:7b`, `orca-mini`.      | `llama2:7b`                 |
-| `OLLAMA_TEMPERATURE`         | Sets the temperature for Ollama generation (float, e.g., `0.7`).                                             | `0.7`                       |
-| `TERMI_CONNECTION_TIMEOUT`   | Timeout in seconds for establishing connections (e.g., to Ollama).                                         | `5`                         |
-| `TERMI_REQUEST_TIMEOUT`      | Timeout in seconds for the entire LLM request.                                                              | `60`                        |
+| Variable                     | Description                                                                                                | Default Value                               |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| `TERMI_PROVIDER`             | `huggingface_inference`, `ollama`, or `local` (`huggingface`).                                             | (empty, for auto-detect)                    |
+| `HF_TOKEN`                   | Your Hugging Face API token. **Required** for the `huggingface_inference` provider.                        | (none)                                      |
+| `HF_INFERENCE_MODEL_ID`      | The model to use with the Hugging Face Inference API.                                                      | `mistralai/Mistral-7B-Instruct-v0.2`        |
+| `HUGGINGFACE_MODEL_ID`       | The model ID to use when `TERMI_PROVIDER` is `local`.                                                      | `distilgpt2`                                |
+| `HUGGINGFACE_MODEL_REVISION` | The model revision (branch, tag, commit hash) for the `local` provider.                                    | `main`                                      |
+| `OLLAMA_HOST`                | The host address for your Ollama server.                                                                   | `http://localhost:11434`                    |
+| `OLLAMA_MODEL`               | The model name to use with Ollama (must be pulled first).                                                  | `llama2:7b`                                 |
+| `OLLAMA_TEMPERATURE`         | Sets the temperature for Ollama generation (float, e.g., `0.7`).                                           | `0.7`                                       |
+| `TERMI_CONNECTION_TIMEOUT`   | Timeout in seconds for establishing connections.                                                           | `5`                                         |
+| `TERMI_REQUEST_TIMEOUT`      | Timeout in seconds for the entire LLM request.                                                             | `60`                                        |
 
 **Example `.env` file**:
 ```env
 # Example .env file for Termipals
 
-# Uncomment and set the provider you want to use explicitly
+# -- Provider Selection --
+# TERMI_PROVIDER=huggingface_inference
 # TERMI_PROVIDER=ollama
 # TERMI_PROVIDER=local
 
-# Hugging Face specific settings (if using 'local' provider)
-# HUGGINGFACE_MODEL_ID=gpt2
+# -- Hugging Face Inference API Configuration --
+# Required if TERMI_PROVIDER=huggingface_inference. Get a token from https://huggingface.co/settings/tokens
+# HF_TOKEN=your_huggingface_write_token_here
+# Optional: Specify a different model for the Inference API.
+# HF_INFERENCE_MODEL_ID=mistralai/Mistral-7B-Instruct-v0.2
+
+# -- Local Hugging Face Model Configuration --
+# HUGGINGFACE_MODEL_ID=distilgpt2
 # HUGGINGFACE_MODEL_REVISION=main
 
-# Ollama specific settings (if using 'ollama' provider)
+# -- Ollama Configuration --
 # OLLAMA_HOST=http://127.0.0.1:11434
 # OLLAMA_MODEL=mistral:7b # Make sure you have pulled this model, e.g., ollama pull mistral:7b
 # OLLAMA_TEMPERATURE=0.6
-
-# Advanced: Timeouts (in seconds)
-# TERMI_CONNECTION_TIMEOUT=10
-# TERMI_REQUEST_TIMEOUT=180
 ```
 *Note: Create a file named `.env` in the root of the project and add your configurations there. Termipals will automatically load it if `python-dotenv` is installed and `load_dotenv()` is called.*
+
+### Using the Hugging Face Inference API
+
+This is the easiest way to get started, as it requires no local model downloads.
+
+1.  **Get a Hugging Face API Token**:
+    - Go to `https://huggingface.co/settings/tokens` in your browser.
+    - Create a new token, preferably with "Write" permissions to access a wider range of models.
+2.  **Configure Termipals**:
+    - Set the environment variables in a `.env` file or in your shell:
+      ```bash
+      export TERMI_PROVIDER=huggingface_inference
+      export HF_TOKEN='your_hf_token_here'
+      ```
+    - You can now run `termipals --create ...` without needing to download any models.
 
 ### Using Ollama
 
